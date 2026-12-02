@@ -3,12 +3,14 @@
 //! поэтому автогенерация id egui не «плывёт» при изменении видимого окна.
 
 pub mod code;
+pub mod diagram;
 pub mod misc;
 pub mod table;
 pub mod text;
 
 use eframe::egui::{Rect, Ui, UiBuilder};
 
+use crate::diagram::Diagrams;
 use crate::layout::measure::Prepared;
 use crate::md::blocks::BlockKind;
 
@@ -32,6 +34,7 @@ pub fn render_block(
     env: &Env,
     frame: &mut SelFrame,
     source: &str,
+    diagrams: &mut Diagrams,
 ) -> (Vec<DocEvent>, Option<f32>) {
     let id = ui.scope_id().with(("blk", tab_key, idx));
     ui.scope_builder(UiBuilder::new().max_rect(rect).scope_id(id), |ui| {
@@ -50,6 +53,9 @@ pub fn render_block(
             }
             (BlockKind::Code { lang, code }, Prepared::Code(p)) => code::render_code(
                 ui, rect, vis, idx, lang, code.get(source), p, env, frame,
+            ),
+            (BlockKind::Code { code, .. }, Prepared::Diagram(p)) => diagram::render_diagram(
+                ui, rect, idx, code.get(source), p, env, diagrams,
             ),
             (BlockKind::Table { aligns, rows }, Prepared::Table(p)) => {
                 table::render_table(ui, rect, vis, idx, aligns, rows, p, env, frame, source)

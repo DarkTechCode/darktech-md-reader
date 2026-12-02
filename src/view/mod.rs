@@ -13,6 +13,8 @@ pub mod themes;
 pub mod widgets;
 pub mod welcome;
 
+use std::collections::HashSet;
+
 use crate::i18n::Lang;
 use crate::settings::model::TextAlign;
 use themes::{Palette, Typo};
@@ -35,4 +37,15 @@ pub struct Env<'a> {
     pub code_line_numbers: bool,
     /// Подсветка синтаксиса в блоках кода.
     pub code_highlight: bool,
+    /// Блоки ```mermaid показывать диаграммами (настройка; выкл — кодом).
+    pub mermaid_diagrams: bool,
+    /// Блоки, переключённые кнопкой «Исходник» на показ кода (текущая вкладка).
+    pub diagram_source: Option<&'a HashSet<usize>>,
+}
+
+impl Env<'_> {
+    /// Блок показан исходником вместо диаграммы (кнопка «Исходник» в шапке).
+    pub fn source_mode(&self, idx: usize) -> bool {
+        self.diagram_source.is_some_and(|s| s.contains(&idx))
+    }
 }

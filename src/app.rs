@@ -1,7 +1,7 @@
 //! Состояние приложения: вкладки, ввод (CLI/drag-drop/Ctrl+O), панели.
 //! Большие файлы грузятся фоном: UI показывает блоки по мере разбора.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -62,6 +62,8 @@ pub struct App {
     /// Окно стартует невидимым (main.rs): показать после применения темы
     /// титульной строки — в первом кадре.
     first_frame: bool,
+    /// Текстуры mermaid-диаграмм (кэш + фоновая растеризация).
+    diagrams: crate::diagram::Diagrams,
 }
 
 /// Открытое контекст-меню документа: позиция и ссылка под кликом.
@@ -114,6 +116,9 @@ pub struct Tab {
     /// Префикс текста якорного блока — сверка с новым документом
     /// (индексы блоков при перечитывании плывут).
     pub anchor: Option<String>,
+    /// Блоки mermaid, переключённые кнопкой «Исходник» на показ кода
+    /// (вместо диаграммы).
+    pub diagram_source: HashSet<usize>,
 }
 
 pub enum TabState {
@@ -140,6 +145,7 @@ impl Tab {
             missing: false,
             pending_restore: None,
             anchor: None,
+            diagram_source: Default::default(),
         }
     }
 
@@ -170,6 +176,7 @@ impl Tab {
             missing: false,
             pending_restore: None,
             anchor: None,
+            diagram_source: Default::default(),
         }
     }
 
@@ -295,6 +302,7 @@ impl App {
             title_sent: String::new(),
             save_after: None,
             first_frame: true,
+            diagrams: crate::diagram::Diagrams::new(),
         };
         // Синхронно готовые вкладки: вооружить восстановление позиций.
         let ctx = app.egui_ctx.clone();
@@ -1439,7 +1447,7 @@ impl eframe::App for App {
         let typo = self.settings.typo();
         let lang = self.lang();
         let ui_em = self.settings.ui_font_size as f32;
-        let env = Env {
+        let mut env = Env {
             pal,
             typo: &typo,
             lang,
@@ -1449,6 +1457,9 @@ impl eframe::App for App {
             table_scroll: self.settings.table_scroll,
             code_line_numbers: self.settings.code_line_numbers,
             code_highlight: self.settings.code_highlight,
+            mermaid_diagrams: self.settings.mermaid_diagrams,
+            // Ссылка на поле активной вкладки — внутри CentralPanel ниже.
+            diagram_source: None,
         };
 
         let mut doc_events: Vec<doc_view::DocEvent> = Vec::new();
@@ -1476,6 +1487,8 @@ impl eframe::App for App {
                 let Some(tab) = self.tabs.get_mut(self.active) else {
                     return;
                 };
+                // Блоки на «Исходнике» — поле вкладки (ссылка до разбора tab).
+                env.diagram_source = Some(&tab.diagram_source);
                 let Tab {
                     id,
                     state,
@@ -1500,14 +1513,18 @@ impl eframe::App for App {
                         if doc.blocks.is_empty() {
                             show_loading(ui, env.lang, ui_em);
                         } else {
-                            doc_events.extend(doc_view::show(ui, doc, layout, &env, *id, selection, find));
+                            doc_events.extend(doc_view::show(
+                                ui, doc, layout, &env, *id, selection, find, &mut self.diagrams,
+                            ));
                         }
                     }
                     TabState::Ready(arc) => {
                         if *missing {
                             missing_banner(ui, path, pal, env.lang, ui_em);
                         }
-                        doc_events.extend(doc_view::show(ui, arc, layout, &env, *id, selection, find));
+                        doc_events.extend(doc_view::show(
+                            ui, arc, layout, &env, *id, selection, find, &mut self.diagrams,
+                        ));
                     }
                 }
             });
@@ -1517,6 +1534,17 @@ impl eframe::App for App {
                 doc_view::DocEvent::ContextMenu { pos, link } => {
                     self.tab_menu = None;
                     self.ctx_menu = Some(CtxMenu { pos, link });
+                    ctx.request_repaint();
+                }
+                // «Исходник»/«Диаграмма» в шапке блока mermaid: блок меряется
+                // заново в другом виде (высота меняется).
+                doc_view::DocEvent::DiagramSource(block) => {
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        if !tab.diagram_source.remove(&block) {
+                            tab.diagram_source.insert(block);
+                        }
+                        tab.layout.invalidate(block);
+                    }
                     ctx.request_repaint();
                 }
             }

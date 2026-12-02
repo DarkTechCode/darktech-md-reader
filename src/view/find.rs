@@ -576,6 +576,7 @@ mod tests {
                 code_nums: false,
                 table_scroll: true,
                 text_align: crate::settings::model::TextAlign::Left,
+                diagrams: true,
             },
         );
         assert_eq!(initial_hit(&hits, &layout, 0.0), 0);

@@ -35,6 +35,10 @@ impl BlockCache {
         self.0.insert(i, p);
     }
 
+    pub fn remove(&mut self, i: usize) {
+        self.0.remove(&i);
+    }
+
     /// Вытеснение дальних блоков, когда кэш переполнен.
     pub fn evict_around(&mut self, center: usize) {
         if self.0.len() > CAP {

@@ -29,7 +29,8 @@ cargo run -- temp/demo.md                 # запуск с демо-файло�
 
 **Этап 0 (каркас)** — парсер `pulldown-cmark` → плоские блоки (`src/md/`): заголовки,
 абзацы, спаны (bold/italic/code/strike/links с URL, диапазоны в source), списки
-(вложенность, task list, loose), цитаты и GFM-алерты, код (mermaid/html — с подписью),
+(вложенность, task list, loose), цитаты и GFM-алерты, код (mermaid — с этапа 8
+диаграммой, html — кодом),
 таблицы, hr, картинка-абзац. Вкладки (CLI/drag&drop/Ctrl+O/W/Tab), welcome, экран ошибки.
 Тёмная тема, RU/EN словарь, шрифты встроены (Noto Serif, Inter, JetBrains Mono — все
 вариативные, bold координатой `wght`). Текст — selectable-Label, ссылки с hover/кликом,
@@ -339,13 +340,56 @@ cargo run -- temp/demo.md                 # запуск с демо-файло�
   Cargo.toml: repository = github, [profile.release] lto="fat",
   codegen-units=1, strip="symbols" (пересборка на rustc 1.100.0).
 
+**Этап 8: Mermaid-диаграммы (2026-12-02; владелец подтвердил «всё работает» 2026-12-03)**
+— блоки ```mermaid показываются картинкой, без WebView и Node:
+- Библиотеки выбраны по стенду (временный, вне репозитория; 11 диаграмм + 16
+  «житейских» кейсов, обе темы, кириллица): `mermaid-svg` 0.8 — чистый Rust,
+  23 типа, зависимость только thiserror, SVG с обычным `<text>`; растеризация —
+  `resvg`/`usvg` 0.50 (только feature `text`: системные шрифты, memmap, svgz и
+  растровые картинки внутри SVG выключены) встроенными Inter/JetBrains Mono.
+  Отпали: `merman` 0.11 (бекенд Zed; exe +29–32 МБ, LTO 4–11 мин, метки через
+  `<foreignObject>` — без браузера в flowchart/state/class/ER/mindmap нет
+  текста) и `mermaid-rs-renderer` 0.3 (блок-схемы 7–220 мс, нет синтаксиса v11,
+  мусор рендерит молча).
+- `src/diagram/mod.rs` — `layout()`: исходник → SVG (тема dark/default, размер
+  из корневого `viewBox`) СИНХРОННО (4 диаграммы ≈ 1 мс в release) — блок сразу
+  получает точный размер, приход картинки высоту не меняет; `Diagrams`: кэш
+  текстур (бюджет 128 МБ, вытеснение по давности показа) + одна ленивая фоновая
+  нить (стартует при первой диаграмме, `catch_unwind`, заказ без ответа 5 с →
+  «не удалось»). Потолки текстуры: сторона 8192, площадь 16 Мп — гигантские
+  диаграммы растеризуются мельче. `src/diagram/raster.rs` — usvg+tiny-skia →
+  premultiplied RGBA (родной формат `Color32`), база шрифтов из встроенных.
+- Раскладка: `Prepared::Diagram(DiagramPrep)`; `measure_diagram` в measure.rs
+  (настройка выкл / блок на «Исходнике» / исходник не разбирается → обычный
+  `measure_code`, подпись без пометки «диаграмма»); картинка 1:1 (шире колонки —
+  горизонтальный скролл, как у кода и таблиц, а не сжатие); `LayoutKey.diagrams`,
+  `Env { mermaid_diagrams, diagram_source }`, `LayoutState::invalidate(i)`
+  (перемер одного блока), `measure_block` получил `idx`.
+- Отрисовка `render/diagram.rs`: карточка кода с шапкой «mermaid · диаграмма»,
+  «Копировать» (исходник) и левее «Исходник»; исходник переключённого блока —
+  обычный код с кнопкой «Диаграмма». Обе кнопки шапки — общие
+  `code::{button_size, draw_text_button}`. Событие
+  `DocEvent::DiagramSource(block)` → `Tab::diagram_source` + `invalidate`.
+- Настройка «Диаграммы Mermaid» (вкл по умолчанию; `mermaidDiagrams`), RU/EN.
+- Тесты: модульные `diagram` (размер/темы/мусор/100 узлов, растер с кириллицей,
+  жирный тяжелее обычного, битый SVG, текстура из фонового потока, бюджет
+  кэша), `tests/mermaid.rs` (измерение: диаграмма / настройка выкл / исходник /
+  битый исходник / широкая диаграмма; headless-кадры doc_view: текстура ровно в
+  отведённом месте и высота блока стабильна; клик по «Исходник» → событие →
+  блок кодом → клик по «Диаграмма» → обратно), mermaid-кейсы в корпус-тесте.
+  54 теста зелёных, 0 предупреждений.
+- Цена: exe 12.8 → 18.9 МБ (+6.1: resvg-стопка ≈ 2.3, mermaid-svg ≈ 3.6);
+  на старте 0 (всё лениво); privatе-память +≈2 МБ; текстура 1–10 МБ на
+  диаграмму при 2× (ограничена бюджетом кэша).
+
 
 - `src/settings/` — serde-модель (camelCase, `#[serde(default)]`, повреждённый →
   дефолты молча) + store (`%APPDATA%\DarkTechMD\settings.json`, атомарно tmp+rename,
   запись с дебаунсом 400 мс). Опции: тема Светлая/Тёмная/Авто, язык Ru/En/Авто,
   шрифт Serif/Sans/Mono, размер 14–24, межстрочный 1.40–2.00, ширина 640/820/1080
   + слайдер 640–1280, межбуквенный 0–2, UI-шрифт 11–18, ячейки таблиц по верху,
-  нумерация строк кода, подсветка кода, «по ширине окна» (fitWidth), сброс.
+  нумерация строк кода, подсветка кода, диаграммы Mermaid, «по ширине окна» (fitWidth),
+  сброс.
 - Панель настроек `src/view/settings_panel.rs`: строки «подпись + плашки/слайдер»,
   свои плоские слайдеры/плашки (без egui-виджетов). Хоткеи Ctrl+=/-/0/1..3, Esc.
 - Темы: `themes::apply` пишет ОБЕ палитры в ОБА слота egui (`set_visuals_of`) и
@@ -403,6 +447,10 @@ src/associate.rs       ассоциация .md (HKCU): ProgID DarkTechMD.md, к
                        DefaultIcon из ресурсов exe, PrevProgId-откат, SHChangeNotify;
                        кнопка-переключатель в настройках
 src/clipboard.rs       запись в клипборд ИЗ ФОНА (синхронная может блокировать навсегда)
+src/diagram/mod.rs     Mermaid: layout() — исходник → SVG (mermaid-svg, синхронно, размер из
+                       viewBox); Diagrams — кэш текстур (бюджет 128 МБ, вытеснение по давности
+                       показа) + ленивая фоновая нить растеризации (таймаут заказа, catch_unwind)
+src/diagram/raster.rs  SVG → пиксели (usvg + tiny-skia из resvg 0.50), шрифты только встроенные
 src/fonts.rs           регистрация шрифтов (Inter→Proportional/Sans, NotoSerif→Serif, JBMono→Monospace/Mono)
 src/highlight.rs       подсветка syntect: ленивые наборы, прогрев фоном, highlight()
 src/i18n.rs            RU/EN, t(lang, key); system_lang()
@@ -422,17 +470,21 @@ src/md/parser.rs       pulldown-cmark → блоки; parse() + parse_background
                        count_stats() в Done; слаги при flush_heading
 src/layout/mod.rs      LayoutState: высоты, offsets (безопасные при пустой раскладке),
                        visible_range, компенсация, version (для кэша миникарты),
-                       is_ready (был ensure — для RestorePos); LayoutKey
-                       { typo, width, dark, lang, code_nums, table_scroll }
+                       is_ready (был ensure — для RestorePos), invalidate (перемер одного
+                       блока — «Исходник»/«Диаграмма»); LayoutKey
+                       { typo, width, dark, lang, code_nums, table_scroll, text_align, diagrams }
 src/layout/cache.rs    кэш Prepared-блоков (вытеснение по дистанции от текущего блока)
-src/layout/measure.rs  JobSpec→LayoutJob, estimate(), measure_block() → Prepared; отступы
-                       блоков, гуттер номеров, CODE_FOOTER_H, fit-таблицы
+src/layout/measure.rs  JobSpec→LayoutJob, estimate(), measure_block(idx) → Prepared; отступы
+                       блоков, гуттер номеров, CODE_FOOTER_H, fit-таблицы; measure_diagram —
+                       блок mermaid → Prepared::Diagram (1:1, широкий — h-скролл)
 src/settings/model.rs  SettingsData (serde camelCase, normalize-клампы; навигация: режимы
-                       панелей, сторона, уровень, ширины toc/minimap; tableScroll) +
+                       панелей, сторона, уровень, ширины toc/minimap; tableScroll,
+                       mermaidDiagrams) +
                        SessionData/TabSession (вкладки+позиции, recent, окно;
                        push_recent, RECENT_MAX=10), Typo из настроек
 src/settings/store.rs  %APPDATA%\DarkTechMD\settings.json: load (битый→дефолты), save (tmp+rename)
-src/view/mod.rs        Env { pal, typo, lang, fit_width, table_top, code_line_numbers, code_highlight }
+src/view/mod.rs        Env { pal, typo, lang, fit_width, table_top, code_line_numbers,
+                       code_highlight, mermaid_diagrams, diagram_source (блоки на «Исходнике») }
 src/view/themes.rs     Palette (DARK/LIGHT + fab_*, scroll_thumb), Typo, apply() (оба слота +
                        text_options заморожены: TEXT_GAMMA=0.75, см. §4)
 src/view/nav.rs        связь панелей ↔ doc_view: глобальные ключи, Metrics, ScrollRequest,
@@ -461,8 +513,10 @@ src/view/selection.rs  СОБСТВЕННОЕ выделение: SelPos/Granula
                        и статистика), end_frame (пресс/драг/клик-серии/правый клик/I-beam)
 src/view/render/…      отрисовка Prepared: text (render_text + place_text — выделение+ссылки,
                        общий путь для таблиц/кода), code (карточка, гуттер, подсветка,
-                       2×«Копировать», place_text видимого среза), table (place_text ячеек —
-                       ссылки и выделение), misc
+                       2×«Копировать», place_text видимого среза; общие кнопки шапки
+                       button_size/draw_text_button), diagram (карточка mermaid: шапка
+                       «Исходник»+«Копировать», картинка в горизонтальном скролле),
+                       table (place_text ячеек — ссылки и выделение), misc
 src/view/settings_panel.rs  панель настроек: строки «подпись + плашки/слайдер», сброс
                        (сессию сохраняет), перезапуск, подпись автора (метки + ссылки)
 src/view/widgets.rs    flat_text_button, flat_pill_button, plain_galley, wrapped_galley
@@ -477,6 +531,9 @@ tests/reading_corpus.rs корпус «дня чтения»: 17 сложных 
                        parse+measure всех блоков в 3 выравниваниях
 tests/toc_side.rs      регрессия: оглавление справа красит строки внутри панели
                        (сцена смены стороны + прокрутка списка колесом)
+tests/mermaid.rs        блок mermaid: измерение (диаграмма/код/настройка/«Исходник»/
+                       битый исходник/широкая), headless-кадры doc_view (текстура в
+                       отведённом месте, высота стабильна), клики «Исходник»/«Диаграмма»
 temp/demo.md, temp/documentation.md   ручные файлы проверки (gitignored; demo.md —
                        «все элементы» + строка якорных ссылок, открывается по умолчанию)
 assets/fonts/          *.ttf + OFL-*.txt
@@ -654,15 +711,37 @@ assets/icon.ico        иконка exe (winres); генератор — assets/
 - `ViewportBuilder::with_position/with_inner_size/with_maximized` — поинты;
   eframe сам переводит в пиксели. `notify` на Windows шлёт ДУБЛИ событий
   (Modify(Data) + Modify(Metadata)) на одну запись — дебаунс обязателен.
+- ТЕКСТУРЫ (этап 8): `ctx.load_texture(name, ColorImage::new([w, h], pixels),
+  TextureOptions::LINEAR)` → `TextureHandle` (`id()`, `byte_size()`); удаление
+  handle освобождает текстуру в конце кадра. Текстуры из `load_texture` в egui
+  0.37 — `TextureId::Managed` (как атлас шрифтов), НЕ `User`: в headless-тестах
+  картинку ищем по геометрии меша (публичного доступа к id атласа нет).
+  Рисование — `painter.image(id, rect, uv, tint)`.
+- resvg 0.50: `resvg::render(&tree, transform, &mut pixmap.as_mut())` (PixmapMut);
+  `usvg::Options { font_family, fontdb: Arc<fontdb::Database>, .. }`,
+  `Tree::from_str`. fontdb 0.24: у `InterVariable.ttf` семейство «Inter
+  Variable» (не «Inter»!) — иначе usvg молча рисует без текста; жирный у
+  вариативного шрифта работает. tiny-skia выдаёт premultiplied RGBA — родной
+  формат `Color32`. Тестовые SVG для проверки текста нужны с фоном (чёрный
+  текст на прозрачном не виден).
+- Блок с асинхронным наполнением (диаграмма): размер считается синхронно
+  (SVG → viewBox), пиксели приезжают потом. `Diagrams::poll` — в начале
+  doc_view::show; заявка делает `request_repaint`, иначе кадр с готовой
+  текстурой не нарисуется; зависшая заявка закрывается неудачей по таймауту —
+  иначе пустой блок держал бы перерисовку вечно.
 
 ## 5. Следующий этап
 
 Все этапы плана (0–7) выполнены, день чтения (PLAN §10) прошёл, v1.0.0
 опубликована: https://github.com/DarkTechCode/darktech-md-reader (Release с
 DarkTechMD.exe, MIT). Проект в режиме сопровождения: правки по фидбеку
-владельца + обновление релиза. Возможные следующие темы: локальные картинки
-(img_store decode+LRU), сворачивание веток оглавления, автоскролл при драге
-выделения за экран, копирование как Markdown/Telegram-Markdown.
+владельца + обновление релиза. После v1.0.0 сделан этап 8 (Mermaid-диаграммы,
+2026-12-02) — релиз на GitHub с ним ещё не публиковался. Возможные следующие
+темы: зум диаграмм (клик — крупно; сейчас широкие идут с горизонтальным
+скроллом), шрифт-фолбэк для эмодзи/CJK в подписях диаграмм, локальные картинки
+(img_store decode+LRU; resvg уже встроен — SVG почти бесплатны), сворачивание
+веток оглавления, автоскролл при драге выделения за экран, копирование как
+Markdown/Telegram-Markdown.
 
 ## 6. Известные недоделки/хвосты
 
@@ -705,6 +784,13 @@ DarkTechMD.exe, MIT). Проект в режиме сопровождения: �
   со «стилем egui» — везде плоско, без скруглений.
 - Качество шрифтов (владелец не увидел заметной разницы): A/B-тест владельца —
   менять TEXT_GAMMA в themes.rs и пересобирать, сравнивать кнопкой «Перезапуск».
+- Mermaid-диаграммы (этап 8): текст в диаграмме — картинка (не выделяется и не
+  ищется; попадание поиска ведёт в блок, «Исходник» показывает код); метрики
+  текста в mermaid-svg оценочные — длинные метки без пробелов чуть вылезают за
+  рамку; эмодзи/CJK в подписях — «квадратики» (нужен шрифт-фолбэк); диаграммы
+  крупнее 8192 px по стороне / 16 Мп растеризуются мельче; зума нет; кэш
+  текстур держит обе темы в пределах бюджета 128 МБ; `mermaid-svg` молодой —
+  непонятный исходник остаётся блоком кода (причина — в log::debug).
 - Ширины панелей навигации живут в settings.json (tocWidth/minimapWidth);
   механизм PanelState у egui для наших панелей не работал (см. §4).
 

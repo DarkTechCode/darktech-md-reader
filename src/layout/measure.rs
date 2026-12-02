@@ -15,7 +15,7 @@ use crate::i18n::t;
 use crate::md::blocks::{Alert, BlockKind, ListMarker, Span};
 use crate::settings::model::TextAlign;
 
-use crate::view::themes::{heading_ratio, Palette, Typo};
+use crate::view::themes::{heading_ratio, Palette, Typo, DARK};
 use crate::view::Env;
 
 /// Параметры LayoutJob для набора спанов.
@@ -149,6 +149,7 @@ pub enum Prepared {
     Table(TablePrep),
     Rule,
     Image(ImagePrep),
+    Diagram(DiagramPrep),
 }
 
 /// Текстовый блок (абзац/заголовок/цитата/пункт списка) + декорации.
@@ -244,6 +245,28 @@ impl TablePrep {
 pub struct ImagePrep {
     pub label: Arc<Galley>,
     pub width: f32,
+    pub height: f32,
+}
+
+/// Блок mermaid-диаграммы: карточка кода с картинкой вместо строк. Размер
+/// блока известен сразу (естественный размер SVG); пиксели приезжают из
+/// фоновой нити позже и высоту не меняют.
+pub struct DiagramPrep {
+    /// Подпись шапки («mermaid · диаграмма»).
+    pub label: Option<String>,
+    pub em: f32,
+    pub pad: f32,
+    pub header_h: f32,
+    /// SVG диаграммы — исходные данные растеризации.
+    pub svg: String,
+    /// Показанный размер картинки = естественный размер SVG (точки).
+    pub size: Vec2,
+    /// Полная ширина контента (картинка + поля) — для горизонтального скролла.
+    pub content_w: f32,
+    /// Резерв под горизонтальный скроллбар (диаграмма шире колонки).
+    pub bar_space: f32,
+    /// Ключ SVG — основа ключа кэша текстур.
+    pub key: u64,
     pub height: f32,
 }
 
@@ -364,12 +387,15 @@ fn alert_colors(alert: Option<Alert>, pal: &Palette) -> (Color32, &'static str) 
 // Измерение блоков.
 // ---------------------------------------------------------------------------
 
+/// `idx` — индекс блока в документе (блоки, переключённые на исходник,
+/// знают себя по индексу).
 pub fn measure_block(
     ui: &mut Ui,
     env: &Env,
     col_w: f32,
     block: &BlockKind,
     source: &str,
+    idx: usize,
 ) -> (Prepared, f32) {
     match block {
         BlockKind::Heading { level, spans, .. } => {
@@ -392,7 +418,13 @@ pub fn measure_block(
         } => measure_list_item(
             ui, env, col_w, *indent, marker, *task, *cont, *loose, *quote_depth, spans, source,
         ),
-        BlockKind::Code { lang, code } => measure_code(ui, env, col_w, lang, code.get(source)),
+        BlockKind::Code { lang, code } => {
+            let text = code.get(source);
+            match measure_diagram(env, col_w, lang, idx, text) {
+                Some(prep) => prep,
+                None => measure_code(ui, env, col_w, lang, text),
+            }
+        }
         BlockKind::Table { aligns, rows } => measure_table(ui, env, col_w, aligns, rows, source),
         BlockKind::Rule => {
             let h = 1.6 * env.typo.size + 1.0;
@@ -615,6 +647,59 @@ fn measure_list_item(
     (Prepared::Text(prep), h)
 }
 
+/// Язык fence — mermaid (без учёта регистра: в файлах встречается и `Mermaid`).
+pub fn is_mermaid(lang: &Option<String>) -> bool {
+    lang.as_deref()
+        .is_some_and(|l| l.eq_ignore_ascii_case("mermaid"))
+}
+
+/// Блок mermaid как диаграмма. SVG строится синхронно (доли миллисекунды) и
+/// сразу задаёт размер блока; пиксели растеризует фон (render/diagram).
+/// `None` — настройка выключена, блок переключён на исходник кнопкой шапки
+/// или исходник не разбирается: показываем кодом.
+fn measure_diagram(
+    env: &Env,
+    col_w: f32,
+    lang: &Option<String>,
+    idx: usize,
+    code: &str,
+) -> Option<(Prepared, f32)> {
+    if !env.mermaid_diagrams || !is_mermaid(lang) || env.source_mode(idx) {
+        return None;
+    }
+    let dark = env.pal.bg == DARK.bg;
+    let l = crate::diagram::layout(code, dark)?;
+    let key = crate::diagram::key(&l.svg);
+
+    let em = env.typo.size;
+    let pad = 12.0;
+    // Диаграмма идёт 1:1 (текст в ней — как у Mermaid); шире колонки —
+    // горизонтальный скролл, как у кода и таблиц, а не сжатие до нечитаемости.
+    let size = vec2(l.width, l.height);
+    let content_w = size.x + pad * 2.0;
+    let bar_space = if content_w > col_w { BAR_H } else { 0.0 };
+    let h = gap_code_top(em) + gap_code_bottom(em) + 32.0 + pad * 2.0 + size.y + bar_space;
+    Some((
+        Prepared::Diagram(DiagramPrep {
+            label: Some(format!(
+                "{} · {}",
+                lang.as_deref().unwrap_or("mermaid"),
+                t(env.lang, "diagram_label")
+            )),
+            em,
+            pad,
+            header_h: 32.0,
+            svg: l.svg,
+            size,
+            content_w,
+            bar_space,
+            key,
+            height: h,
+        }),
+        h,
+    ))
+}
+
 fn measure_code(
     ui: &mut Ui,
     env: &Env,
@@ -626,12 +711,9 @@ fn measure_code(
     let code_em = em * 0.84;
     let line_h = code_em * 1.55;
 
-    let is_diagram = lang.as_deref() == Some("mermaid");
-    let label = match lang {
-        Some(l) if is_diagram => Some(format!("{l} · {}", t(env.lang, "diagram_label"))),
-        Some(l) => Some(l.clone()),
-        None => None,
-    };
+    // Исходник mermaid (диаграмма выключена или переключена на код) — как
+    // любой другой язык: подпись без пометки.
+    let label = lang.clone();
 
     // Строки и ширина: моно — ширина = число символов ×advance.
     let mut line_starts = Vec::new();

@@ -146,6 +146,7 @@ fn open_1mb_first_screen_under_100ms() {
             code_nums: false,
             table_scroll: true,
             text_align: darktech_md::settings::model::TextAlign::Left,
+            diagrams: true,
         },
     );
     let dt = t0.elapsed();
@@ -171,6 +172,7 @@ fn layout_state_visible_range_and_anchor() {
         code_nums: false,
         table_scroll: true,
         text_align: darktech_md::settings::model::TextAlign::Left,
+        diagrams: true,
     };
     let mut layout = LayoutState::default();
     layout.ensure(&doc, key);

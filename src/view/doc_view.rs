@@ -7,6 +7,7 @@ use eframe::egui::{
     Stroke, Ui, Vec2,
 };
 
+use crate::diagram::Diagrams;
 use crate::layout::{measure, LayoutKey, LayoutState};
 use crate::md::blocks::Doc;
 
@@ -26,6 +27,9 @@ pub enum DocEvent {
         pos: Pos2,
         link: Option<String>,
     },
+    /// Кнопка «Исходник»/«Диаграмма» в шапке блока mermaid: переключить
+    /// показ этого блока (диаграмма ↔ код).
+    DiagramSource(usize),
 }
 
 /// Запас рендера сверху/снизу от вьюпорта, px.
@@ -53,8 +57,11 @@ pub fn show(
     tab_key: u64,
     sel: &mut SelectionState,
     find: &FindState,
+    diagrams: &mut Diagrams,
 ) -> Vec<DocEvent> {
     let mut events = Vec::new();
+    // Готовые картинки диаграмм из фоновой нити — до отрисовки блоков.
+    diagrams.poll(ui.ctx());
     // Тот же id, что у ScrollArea (make_persistent_id = scope_id.with(salt)).
     let scroll_id = ui.scope_id().with(("doc_scroll", tab_key));
     let fab_id = ui.scope_id().with(("fab_top", tab_key));
@@ -134,6 +141,7 @@ pub fn show(
                 code_nums: env.code_line_numbers,
                 table_scroll: env.table_scroll,
                 text_align: env.text_align,
+                diagrams: env.mermaid_diagrams,
             },
         );
 
@@ -182,7 +190,7 @@ pub fn show(
         for i in vr {
             let block = &doc.blocks[i];
             if layout.prepared(i).is_none() {
-                let (p, h) = measure::measure_block(ui, env, col, block, &doc.source);
+                let (p, h) = measure::measure_block(ui, env, col, block, &doc.source, i);
                 layout.set_measured(i, h);
                 layout.put_prepared(i, p);
             }
@@ -190,7 +198,7 @@ pub fn show(
             let rect = Rect::from_min_size(pos2(x0, y), Vec2::new(col, h));
             let prep = layout.prepared_mut(i).expect("prepared только что создан");
             let (ev, new_h) = render::render_block(
-                ui, rect, vis, tab_key, i, block, prep, env, &mut frame, &doc.source,
+                ui, rect, vis, tab_key, i, block, prep, env, &mut frame, &doc.source, diagrams,
             );
             if let Some(h) = new_h {
                 layout.set_measured(i, h);

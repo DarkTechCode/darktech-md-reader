@@ -246,6 +246,19 @@ pub fn show(ui: &mut Ui, s: &mut SettingsData, pal: &Palette, lang: Lang) -> boo
     );
     s.code_highlight = hl;
 
+    // Блоки ```mermaid — диаграммами (выкл — кодом, как прочие языки).
+    let mut diagrams = s.mermaid_diagrams;
+    pills_row(
+        ui,
+        "mermaid",
+        t(lang, "st_mermaid"),
+        em,
+        pal,
+        &[(t(lang, "st_off"), false), (t(lang, "st_on"), true)],
+        &mut diagrams,
+    );
+    s.mermaid_diagrams = diagrams;
+
     // Навигация: миникарта и оглавление (сторона/максимальный уровень).
     let mode_items = [
         (t(lang, "st_auto"), PanelMode::Auto),

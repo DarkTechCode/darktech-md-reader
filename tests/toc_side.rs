@@ -56,6 +56,7 @@ fn frame(
             code_nums: false,
             table_scroll: true,
             text_align: TextAlign::Left,
+            diagrams: false,
         },
     );
     let pal = &themes::DARK;

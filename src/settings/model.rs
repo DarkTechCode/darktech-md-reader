@@ -176,6 +176,8 @@ pub struct SettingsData {
     pub code_line_numbers: bool,
     /// Подсветка синтаксиса в блоках кода.
     pub code_highlight: bool,
+    /// Блоки ```mermaid показывать диаграммами (выкл — кодом).
+    pub mermaid_diagrams: bool,
     /// Оглавление: показывать (Авто — при достаточном числе заголовков).
     pub toc_mode: PanelMode,
     /// Сторона панели оглавления.
@@ -209,6 +211,7 @@ impl Default for SettingsData {
             table_scroll: true,
             code_line_numbers: false,
             code_highlight: true,
+            mermaid_diagrams: true,
             toc_mode: PanelMode::Auto,
             toc_side: Side::Left,
             toc_max_level: TOC_LEVEL_MAX,
@@ -304,6 +307,7 @@ mod tests {
         assert!(d.table_scroll);
         assert!(!d.code_line_numbers);
         assert!(d.code_highlight);
+        assert!(d.mermaid_diagrams);
         assert_eq!(d.toc_mode, PanelMode::Auto);
         assert_eq!(d.toc_side, Side::Left);
         assert_eq!(d.toc_max_level, 6);

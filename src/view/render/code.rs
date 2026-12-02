@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self as egui, pos2, vec2, Color32, CornerRadius, FontFamily, Rect, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder,
+    self as egui, pos2, vec2, Color32, CornerRadius, FontFamily, Painter, Rect, ScrollArea, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 
 use eframe::egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
@@ -14,7 +14,8 @@ use eframe::egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
 use crate::highlight;
 use crate::i18n::t;
 use crate::layout::measure::{
-    gap_code_bottom, gap_code_top, plain_job_mono, plain_span, CodePrep, JobSpec, CODE_FOOTER_H,
+    gap_code_bottom, gap_code_top, is_mermaid, plain_job_mono, plain_span, CodePrep, JobSpec,
+    CODE_FOOTER_H,
 };
 
 use super::super::doc_view::DocEvent;
@@ -60,7 +61,21 @@ pub fn render_code(
             env.pal.muted,
         );
     }
-    draw_copy_button(ui, hrect, ("code_copy_t", idx), code, em, pad, env);
+    let copy_rect = draw_copy_button(ui, hrect, ("code_copy_t", idx), code, em, pad, env);
+    let mut evs = Vec::new();
+    // Исходник mermaid, переключённый с диаграммы кнопкой «Исходник»: кнопка
+    // возврата к картинке.
+    if env.mermaid_diagrams && env.source_mode(idx) && is_mermaid(lang) {
+        let text = t(env.lang, "diagram_show");
+        let size = button_size(&painter, text, em);
+        let brect = Rect::from_min_size(
+            pos2(copy_rect.min.x - 8.0 - size.x, hrect.center().y - size.y * 0.5),
+            size,
+        );
+        if draw_text_button(ui, brect, ("diagram_show", idx), text, em, env, true).clicked() {
+            evs.push(DocEvent::DiagramSource(idx));
+        }
+    }
 
     // Тело кода: горизонтальный скролл для широких строк.
     let body = Rect::from_min_max(
@@ -68,7 +83,6 @@ pub fn render_code(
         pos2(card.max.x, card.max.y - CODE_FOOTER_H - prep.bar_space),
     );
     let lines_area_h = body.height() - pad * 2.0;
-    let mut evs = Vec::new();
     ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
         ScrollArea::horizontal()
             .id_salt(("code_h", idx))
@@ -242,8 +256,9 @@ fn highlighted_job(
 }
 
 /// Кнопка «Копировать» / «Скопировано!» (3 с после клика), без рамки-пилюли —
-/// строка шапки/подвала карточки кода.
-fn draw_copy_button(
+/// строка шапки/подвала карточки кода. Возвращает прямоугольник кнопки
+/// (следующая кнопка шапки ставится левее).
+pub(super) fn draw_copy_button(
     ui: &mut Ui,
     host: Rect,
     salt: (&'static str, usize),
@@ -251,7 +266,7 @@ fn draw_copy_button(
     em: f32,
     pad: f32,
     env: &Env,
-) {
+) -> Rect {
     let painter = ui.painter().clone();
     // Обе кнопки блока делят состояние «Скопировано!» (ключ — индекс блока).
     let copied_key = ui.scope_id().with(("code_copied", salt.1));
@@ -270,8 +285,7 @@ fn draw_copy_button(
     } else {
         t(env.lang, "copy")
     };
-    let btn_g = painter.layout_job(plain_job_mono(text, em * 0.72, env.pal.fg));
-    let btn_size = btn_g.size() + vec2(16.0, 6.0);
+    let btn_size = button_size(&painter, text, em);
     let btn_rect = Rect::from_min_size(
         pos2(
             host.max.x - pad - btn_size.x,
@@ -279,12 +293,45 @@ fn draw_copy_button(
         ),
         btn_size,
     );
+    let btn_resp = draw_text_button(ui, btn_rect, salt, text, em, env, !copied);
+    if btn_resp.clicked() {
+        // Только фон: синхронная запись может блокироваться (см. clipboard.rs).
+        crate::clipboard::copy_in_background(code.to_string());
+        // ВАЖНО: time() ДО data_mut — time() внутри замыкания берёт тот же
+        // write-lock Context (parking_lot, не реентерабельный) → само-дедлок.
+        let until = now + COPIED_SECS;
+        ui.ctx().data_mut(|d| d.insert_temp(copied_key, until));
+    }
+    btn_rect
+}
+
+/// Размер текстовой кнопки шапки карточки (текст + поля 8×3).
+pub(super) fn button_size(painter: &Painter, text: &str, em: f32) -> Vec2 {
+    painter
+        .layout_job(plain_job_mono(text, em * 0.72, Color32::WHITE))
+        .size()
+        + vec2(16.0, 6.0)
+}
+
+/// Текстовая кнопка карточки: рамка, hover — заливка. `hoverable = false` —
+/// кнопка не подсвечивается наведением (пока горит «Скопировано!»).
+pub(super) fn draw_text_button(
+    ui: &mut Ui,
+    btn_rect: Rect,
+    salt: (&'static str, usize),
+    text: &str,
+    em: f32,
+    env: &Env,
+    hoverable: bool,
+) -> egui::Response {
+    let painter = ui.painter().clone();
+    let btn_g = painter.layout_job(plain_job_mono(text, em * 0.72, env.pal.fg));
     let btn_resp = ui.interact(btn_rect, ui.scope_id().with(salt), Sense::click());
     let hovered = btn_resp.hovered();
     painter.rect(
         btn_rect,
         CornerRadius::same(0),
-        if hovered && !copied {
+        if hovered && hoverable {
             env.pal.inline_code_bg
         } else {
             Color32::TRANSPARENT
@@ -300,12 +347,5 @@ fn draw_copy_button(
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if btn_resp.clicked() {
-        // Только фон: синхронная запись может блокироваться (см. clipboard.rs).
-        crate::clipboard::copy_in_background(code.to_string());
-        // ВАЖНО: time() ДО data_mut — time() внутри замыкания берёт тот же
-        // write-lock Context (parking_lot, не реентерабельный) → само-дедлок.
-        let until = now + COPIED_SECS;
-        ui.ctx().data_mut(|d| d.insert_temp(copied_key, until));
-    }
+    btn_resp
 }

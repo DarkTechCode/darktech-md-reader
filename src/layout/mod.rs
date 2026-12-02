@@ -28,6 +28,8 @@ pub struct LayoutKey {
     pub table_scroll: bool,
     /// Выравнивание текста (строки в галлеях раскладываются иначе).
     pub text_align: TextAlign,
+    /// Блоки mermaid — диаграммами (иначе кодом: другая высота блоков).
+    pub diagrams: bool,
 }
 
 /// Высоты блоков + префикс-суммы + кэш готовых к отрисовке блоков.
@@ -159,6 +161,15 @@ impl LayoutState {
             self.heights[i] = h;
             self.dirty = true;
             self.version += 1;
+        }
+    }
+
+    /// Сбрасывает измерение блока: следующий кадр измерит заново (смена
+    /// показа «диаграмма ↔ исходник»). Высота остаётся до перемера.
+    pub fn invalidate(&mut self, i: usize) {
+        self.cache.remove(i);
+        if let Some(m) = self.measured.get_mut(i) {
+            *m = false;
         }
     }
 

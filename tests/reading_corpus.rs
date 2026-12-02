@@ -147,6 +147,33 @@ CJK: 日本語のテキスト、中文文本、한국어.
 
 &nbsp;
 ".into()),
+        // Блок mermaid: диаграмма (карточка с картинкой) и неразбираемый
+        // исходник (остаётся блоком кода) — оба обязаны измеряться.
+        ("mermaid_ok", "\
+Пояснение.
+
+```mermaid
+flowchart TD
+    A([Старт]) --> B{Готово?}
+    B -- Да --> C[Финиш]
+    B -- Нет --> A
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant S as Сервер
+    C->>S: Запрос
+    S-->>C: Ответ
+```
+".into()),
+        ("mermaid_broken", "\
+```mermaid
+flowchart TD
+    A --> --> --> B это не mermaid
+    (((
+```
+".into()),
         ("only_whitespace", "   \n\n\t\n  \n".into()),
         ("empty", String::new()),
     ]
@@ -181,6 +208,8 @@ fn corpus_parses_and_measures_all_blocks() {
                 table_scroll: true,
                 code_line_numbers: true,
                 code_highlight: false,
+                mermaid_diagrams: true,
+                diagram_source: None,
             };
             let col_w = typo.width;
 
@@ -188,11 +217,11 @@ fn corpus_parses_and_measures_all_blocks() {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        for b in &blocks {
+                        for (i, b) in blocks.iter().enumerate() {
                             // Оценка (до измерения) конечна и не отрицательна.
                             let est = estimate(b, &typo, col_w, &doc.source);
                             assert!(est.is_finite() && est >= 0.0, "{name}: estimate {est}");
-                            let (prep, h) = measure_block(ui, &env, col_w, b, &doc.source);
+                            let (prep, h) = measure_block(ui, &env, col_w, b, &doc.source, i);
                             assert!(h.is_finite() && h > 0.0, "{name}: высота {h}");
                             let _ = prep;
                             measured += 1;

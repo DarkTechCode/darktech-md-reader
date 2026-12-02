@@ -3,6 +3,7 @@
 pub mod app;
 pub mod associate;
 pub mod clipboard;
+pub mod diagram;
 pub mod fonts;
 pub mod highlight;
 pub mod i18n;

@@ -367,3 +367,6 @@ darktech-md-reader/
 
 v1.0.0 опубликована: https://github.com/DarkTechCode/darktech-md-reader
 (Release с DarkTechMD.exe, README со скриншотом, MIT).
+
+v1.1.0 (этап 8 — Mermaid-диаграммы) опубликована 2026-12-03: тот же адрес,
+Release с DarkTechMD.exe.
